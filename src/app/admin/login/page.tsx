@@ -25,7 +25,21 @@ export default function LoginPage() {
       });
 
       if (error) {
-        setError("E-mail ou senha incorretos.");
+        const msg = error.message.toLowerCase();
+        const isNetworkError =
+          error.name === "AuthRetryableFetchError" ||
+          error.status === 0 ||
+          msg.includes("failed to fetch") ||
+          msg.includes("networkerror") ||
+          msg.includes("load failed");
+
+        if (isNetworkError) {
+          setError(
+            "Não foi possível conectar ao servidor de autenticação. Verifique sua conexão ou se o projeto no Supabase está ativo (não pausado).",
+          );
+        } else {
+          setError("E-mail ou senha incorretos.");
+        }
         setLoading(false);
       } else {
         const requestedPath = new URLSearchParams(window.location.search).get("next");

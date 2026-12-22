@@ -34,20 +34,63 @@ export default function ForgotPasswordPage() {
 
       if (resetError) {
         const message = resetError.message.toLowerCase();
-        if (message.includes("rate limit") || message.includes("after 60 seconds")) {
-          setCooldownSeconds(60);
-          setError("Por segurança, aguarde 60 segundos antes de solicitar outro link.");
+        const waitMatch = message.match(/after\s+(\d+)\s+seconds?/);
+        const isNetworkError =
+          resetError.name === "AuthRetryableFetchError" ||
+          resetError.status === 0 ||
+          message.includes("failed to fetch") ||
+          message.includes("networkerror") ||
+          message.includes("load failed");
+
+        if (isNetworkError) {
+          setError(
+            "Não foi possível conectar ao servidor de autenticação. Verifique sua conexão ou se o projeto no Supabase está ativo (não pausado).",
+          );
+        } else if (
+          resetError.status === 429 ||
+          message.includes("rate limit") ||
+          Boolean(waitMatch)
+        ) {
+          const seconds = waitMatch ? Math.max(1, Number(waitMatch[1])) : 60;
+          setCooldownSeconds(seconds);
+          setError(
+            `Por segurança, aguarde ${seconds} segundos antes de solicitar outro link.`,
+          );
         } else if (message.includes("redirect") || message.includes("url")) {
-          setError("A URL de recuperação ainda não está autorizada no Supabase. Fale com o administrador do projeto.");
+          setError(
+            "A URL de recuperação ainda não está autorizada no Supabase. Fale com o administrador do projeto.",
+          );
+        } else if (
+          message.includes("sending recovery email") ||
+          message.includes("smtp")
+        ) {
+          setError(
+            "O servidor de e-mail do Supabase recusou o envio (limite de envio atingido ou SMTP não configurado).",
+          );
         } else {
-          setError("Não foi possível enviar o link agora. Verifique o e-mail e tente novamente em instantes.");
+          setError(
+            "Não foi possível enviar o link agora. Verifique o e-mail e tente novamente em instantes.",
+          );
         }
       } else {
         setCooldownSeconds(60);
         setSent(true);
       }
-    } catch {
-      setError("Não foi possível enviar o link agora. Verifique o e-mail e tente novamente em instantes.");
+    } catch (err) {
+      const message = err instanceof Error ? err.message.toLowerCase() : "";
+      if (
+        message.includes("failed to fetch") ||
+        message.includes("networkerror") ||
+        message.includes("load failed")
+      ) {
+        setError(
+          "Não foi possível conectar ao servidor de autenticação. Verifique sua conexão ou se o projeto no Supabase está ativo (não pausado).",
+        );
+      } else {
+        setError(
+          "Não foi possível enviar o link agora. Verifique o e-mail e tente novamente em instantes.",
+        );
+      }
     } finally {
       setLoading(false);
     }

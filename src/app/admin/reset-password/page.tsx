@@ -17,21 +17,74 @@ export default function ResetPasswordPage() {
     let mounted = true;
 
     const prepareRecoverySession = async () => {
-      const code = new URLSearchParams(window.location.search).get("code");
-      if (code) {
-        const { error: exchangeError } = await supabase.auth.exchangeCodeForSession(code);
-        if (exchangeError && mounted) {
+      const searchParams = new URLSearchParams(window.location.search);
+      const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+      const urlError =
+        searchParams.get("error_description") ||
+        hashParams.get("error_description") ||
+        searchParams.get("error") ||
+        hashParams.get("error");
+
+      if (urlError) {
+        if (mounted) {
           setError("Este link expirou ou já foi utilizado. Solicite um novo link.");
+        }
+        return;
+      }
+
+      const tokenHash = searchParams.get("token_hash");
+      const type = searchParams.get("type");
+      if (tokenHash && type === "recovery") {
+        const { error: otpError } = await supabase.auth.verifyOtp({
+          token_hash: tokenHash,
+          type: "recovery",
+        });
+        if (otpError) {
+          if (mounted) {
+            setError("Este link expirou ou já foi utilizado. Solicite um novo link.");
+          }
           return;
         }
       }
 
-      const { data } = await supabase.auth.getSession();
-      if (mounted && data.session) setReady(true);
+      // getSession() awaits Supabase client initialization, which automatically
+      // exchanges ?code=... once when detectSessionInUrl is enabled in @supabase/ssr.
+      const { data, error: sessionError } = await supabase.auth.getSession();
+      if (data.session) {
+        if (mounted) setReady(true);
+        return;
+      }
+
+      // Fallback only if ?code= remained unconsumed after initialization
+      const remainingCode = new URLSearchParams(window.location.search).get("code");
+      if (remainingCode) {
+        const { data: exchangeData, error: exchangeError } =
+          await supabase.auth.exchangeCodeForSession(remainingCode);
+        if (!exchangeError && exchangeData.session) {
+          if (mounted) setReady(true);
+          return;
+        }
+      }
+
+      if (mounted) {
+        const msg = sessionError?.message?.toLowerCase() ?? "";
+        const isNetworkError =
+          sessionError?.name === "AuthRetryableFetchError" ||
+          sessionError?.status === 0 ||
+          msg.includes("failed to fetch");
+        setError(
+          isNetworkError
+            ? "Não foi possível conectar ao servidor de autenticação. Verifique se o projeto no Supabase está ativo."
+            : "Este link expirou, é inválido ou foi aberto em outro navegador. Solicite um novo link.",
+        );
+      }
     };
 
     const { data: listener } = supabase.auth.onAuthStateChange((event, session) => {
-      if (mounted && (event === "PASSWORD_RECOVERY" || session)) setReady(true);
+      if (mounted && (event === "PASSWORD_RECOVERY" || session)) {
+        setError(null);
+        setReady(true);
+      }
     });
 
     void prepareRecoverySession();
@@ -57,7 +110,20 @@ export default function ResetPasswordPage() {
     const supabase = createClient();
     const { error: updateError } = await supabase.auth.updateUser({ password });
     if (updateError) {
-      setError("Não foi possível atualizar a senha. Solicite um novo link e tente novamente.");
+      const msg = updateError.message.toLowerCase();
+      if (msg.includes("different from the old password")) {
+        setError("A nova senha deve ser diferente da senha anterior.");
+      } else if (
+        updateError.name === "AuthRetryableFetchError" ||
+        updateError.status === 0 ||
+        msg.includes("failed to fetch")
+      ) {
+        setError(
+          "Não foi possível conectar ao servidor de autenticação. Verifique sua conexão e tente novamente.",
+        );
+      } else {
+        setError("Não foi possível atualizar a senha. Solicite um novo link e tente novamente.");
+      }
       setLoading(false);
       return;
     }
